@@ -2,14 +2,14 @@
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
-    <title>FRACTURE SHADER - WebGL 版</title>
+    <title>FRACTURE SHADER PRO - Vercel Ready</title>
     <style>
-        body { margin: 0; background: #000; overflow: hidden; }
-        canvas { width: 100vw; height: 100vh; display: block; }
+        body, html { margin: 0; padding: 0; background: #000; overflow: hidden; height: 100vh; }
+        canvas { width: 100%; height: 100%; display: block; }
     </style>
 </head>
 <body>
-    <canvas id="glCanvas"></canvas>
+    <canvas id="canvas"></canvas>
 
     <script id="vs" type="x-shader/x-vertex">
         attribute vec2 position;
@@ -21,73 +21,118 @@
     <script id="fs" type="x-shader/x-fragment">
         precision highp float;
         uniform vec2 u_resolution;
-        uniform vec2 u_mouse;
         uniform float u_time;
+        uniform vec2 u_mouse;
 
-        // 随机函数
         float hash(vec2 p) {
-            return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+            return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
         }
 
-        // 核心碎裂逻辑 (Voronoi 算法实现类似玻璃碎裂感)
         void main() {
             vec2 uv = gl_FragCoord.xy / u_resolution.xy;
-            uv.x *= u_resolution.x / u_resolution.y; // 修复比例
+            uv.x *= u_resolution.x / u_resolution.y; // 比例修正
             
-            vec2 m = u_mouse / u_resolution.xy;
-            m.x *= u_resolution.x / u_resolution.y;
+            vec2 mouse = u_mouse / u_resolution.xy;
+            mouse.x *= u_resolution.x / u_resolution.y;
 
-            // 1. 模拟折线抖动 (对应你之前的 jitter)
-            vec2 jitter = vec2(hash(uv + u_time * 0.1)) * 0.01;
-            vec2 st = uv * 8.0 + jitter; 
-            
-            // 2. 计算 Voronoi 单元格
+            // 基础 Voronoi 碎裂算法
+            vec2 st = uv * 6.0; // 碎片密度
             vec2 i_st = floor(st);
             vec2 f_st = fract(st);
+            
             float m_dist = 1.0;
-
             for (int y= -1; y <= 1; y++) {
                 for (int x= -1; x <= 1; x++) {
                     vec2 neighbor = vec2(float(x), float(y));
                     vec2 point = vec2(hash(i_st + neighbor));
-                    // 让点随时间微动
-                    point = 0.5 + 0.5 * sin(u_time + 6.2831 * point);
+                    // 抖动效果
+                    point = 0.5 + 0.4 * sin(u_time * 2.0 + 6.2831 * point);
                     float dist = distance(f_st, neighbor + point);
                     m_dist = min(m_dist, dist);
                 }
             }
 
-            // 3. 提取边缘线 (厚度 0.2 对应调整)
-            float line = smoothstep(0.05, 0.0, abs(m_dist - 0.15));
+            // 提取裂纹线
+            float border = 0.02; // 线条粗细控制
+            float line = smoothstep(border, 0.0, abs(m_dist - 0.15));
             
-            // 4. 计算与鼠标点击点的距离感应
-            float impact = smoothstep(0.4, 0.0, distance(uv, m));
-            
-            // 5. 颜色输出 (荧光绿)
+            // 荧光绿颜色
             vec3 color = vec3(0.45, 1.0, 0.02) * line;
-            color += vec3(0.0, 0.5, 1.0) * impact * line * 2.0; // 点击处发蓝光
-            
-            // 6. 随机闪烁 (Dynamic)
-            if(hash(vec2(u_time)) > 0.95) color *= 0.5;
+
+            // 鼠标交互：点击点周围产生高亮和色偏
+            float distToMouse = distance(uv, mouse);
+            float impact = smoothstep(0.3, 0.0, distToMouse);
+            color += vec3(0.0, 0.6, 1.0) * impact * line * 3.0; // 蓝色冲击波
+
+            // 随机噪点闪烁
+            if(hash(vec2(u_time)) > 0.98) color *= 0.2;
 
             gl_FragColor = vec4(color, 1.0);
         }
     </script>
 
     <script>
-        // --- 这一部分是 JavaScript，负责连接 HTML 和显卡 ---
-        const canvas = document.getElementById('glCanvas');
+        const canvas = document.querySelector('#canvas');
         const gl = canvas.getContext('webgl');
 
-        // 初始化代码省略（编译着色器、绑定顶点等，由于篇幅原因简化）
-        // 建议使用类似 Three.js 或原生 WebGL 样板代码
-        // 为了方便你运行，你可以将以上片段着色器逻辑直接贴入 ShaderToy.com 预览
-        
-        // --- 简单版部署建议 ---
-        // 1. 既然你决定去 Unity，那么现在的 WebGL 只是过渡。
-        // 2. 建议直接在 Unity 里写 Shader Graph。
-        // 3. 如果非要在 Vercel 跑 Shader，建议用 Three.js 这个库，
-        //    它能帮你把上面那些繁琐的 WebGL 初始化代码全部搞定。
+        // 创建程序工具函数
+        function createShader(gl, type, source) {
+            const shader = gl.createShader(type);
+            gl.shaderSource(shader, source);
+            gl.compileShader(shader);
+            if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+                console.error(gl.getShaderInfoLog(shader));
+                gl.deleteShader(shader);
+                return null;
+            }
+            return shader;
+        }
+
+        const vsSource = document.querySelector('#vs').text;
+        const fsSource = document.querySelector('#fs').text;
+        const vertexShader = createShader(gl, gl.VERTEX_SHADER, vsSource);
+        const fragmentShader = createShader(gl, gl.FRAGMENT_SHADER, fsSource);
+
+        const program = gl.createProgram();
+        gl.attachShader(program, vertexShader);
+        gl.attachShader(program, fragmentShader);
+        gl.linkProgram(program);
+        gl.useProgram(program);
+
+        // 设置全屏矩形的顶点数据
+        const vertices = new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]);
+        const buffer = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+        gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
+
+        const positionLoc = gl.getAttribLocation(program, 'position');
+        gl.enableVertexAttribArray(positionLoc);
+        gl.vertexAttribPointer(positionLoc, 2, gl.FLOAT, false, 0, 0);
+
+        // 获取 Uniform 变量的位置
+        const resLoc = gl.getUniformLocation(program, 'u_resolution');
+        const timeLoc = gl.getUniformLocation(program, 'u_time');
+        const mouseLoc = gl.getUniformLocation(program, 'u_mouse');
+
+        let mouseX = 0, mouseY = 0;
+        window.addEventListener('mousemove', e => {
+            mouseX = e.clientX;
+            mouseY = canvas.height - e.clientY;
+        });
+
+        function render(time) {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            gl.viewport(0, 0, canvas.width, canvas.height);
+
+            gl.uniform2f(resLoc, canvas.width, canvas.height);
+            gl.uniform1f(timeLoc, time * 0.001);
+            gl.uniform2f(mouseLoc, mouseX, mouseY);
+
+            gl.drawArrays(gl.TRIANGLES, 0, 6);
+            requestAnimationFrame(render);
+        }
+        requestAnimationFrame(render);
     </script>
 </body>
 </html>
